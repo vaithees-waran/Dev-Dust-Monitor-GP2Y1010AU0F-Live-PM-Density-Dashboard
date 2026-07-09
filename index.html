@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>LinkX Dust Monitor</title>
+<style>
+  :root{--bg:#0d1117; --card:#161b22; --good:#00c9a7; --mod:#f5a623; --bad:#ff4d4d;
+        --text:#e6edf3; --muted:#8b949e; --border:#2d333b;}
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  body{margin:0; background:var(--bg); color:var(--text); font-family:-apple-system,'Segoe UI',Roboto,sans-serif; padding:14px 14px 40px; user-select:none;}
+  h1{font-size:1.25rem; margin:6px 0 2px;}
+  .sub{color:var(--muted); font-size:.8rem; margin-bottom:14px;}
+  .status-row{display:flex; align-items:center; gap:10px; margin-bottom:14px;}
+  .dot{width:12px;height:12px;border-radius:50%;background:var(--muted);transition:.3s;}
+  .dot.on{background:var(--good); box-shadow:0 0 8px var(--good);}
+  .card{background:var(--card); border:1px solid var(--border); border-radius:14px; padding:14px; margin-bottom:14px;}
+  .card h2{font-size:.85rem; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); margin:0 0 10px;}
+  .ring-wrap{display:flex; align-items:center; justify-content:center; gap:20px;}
+  .ring{width:120px; height:120px; border-radius:50%; display:flex; align-items:center; justify-content:center;
+    border:10px solid #21262d; transition:border-color .3s;}
+  .ring .val{font-size:1.4rem; font-weight:800;}
+  .ring-text{text-align:left;}
+  .ring-text .label{font-size:1rem; font-weight:700;}
+  .ring-text .sub2{font-size:.78rem; color:var(--muted);}
+  canvas{width:100%; height:150px; display:block; margin-top:10px;}
+  .log{max-height:120px; overflow-y:auto; font-size:.78rem; color:var(--muted); font-family:monospace;}
+  .log div{padding:3px 0; border-bottom:1px dashed var(--border);}
+  a.dl{color:var(--good); font-size:.8rem; text-decoration:none;}
+</style>
+</head>
+<body>
+
+<h1>🌫️ LinkX Dust Monitor</h1>
+<div class="sub">GP2Y1010AU0F Live PM Density</div>
+
+<div class="status-row">
+  <div id="wsDot" class="dot"></div><span id="wsText">Connecting…</span>
+</div>
+
+<div class="card">
+  <div class="ring-wrap">
+    <div id="ring" class="ring"><div id="ringVal" class="val">--</div></div>
+    <div class="ring-text">
+      <div id="ringLabel" class="label">--</div>
+      <div class="sub2">µg/m³ (approx.)</div>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Trend</h2>
+  <canvas id="chart" width="600" height="300"></canvas>
+</div>
+
+<div class="card">
+  <h2>Data Log <a class="dl" href="/dust_log.csv" download>Download CSV</a></h2>
+  <div id="logBox" class="log"><div>Waiting for events…</div></div>
+</div>
+
+<script>
+let ws;
+const history = [];
+const MAX_POINTS = 60;
+
+function connect(){
+  ws = new WebSocket('ws://' + location.hostname + '/ws');
+  ws.onopen = () => setDot('on','Connected');
+  ws.onclose = () => { setDot('','Disconnected — retrying'); setTimeout(connect,1500); };
+  ws.onerror = () => ws.close();
+  ws.onmessage = (e) => {
+    try{
+      const d = JSON.parse(e.data);
+      if(d.pm !== undefined){
+        document.getElementById('ringVal').textContent = d.pm.toFixed(0);
+        const ring = document.getElementById('ring');
+        const label = document.getElementById('ringLabel');
+        let color, text;
+        if(d.pm < 35){ color='var(--good)'; text='Good'; }
+        else if(d.pm < 75){ color='var(--mod)'; text='Moderate'; }
+        else { color='var(--bad)'; text='Unhealthy'; }
+        ring.style.borderColor = color;
+        label.textContent = text;
+        label.style.color = color;
+        history.push(d.pm);
+        if(history.length > MAX_POINTS) history.shift();
+        drawChart();
+      }
+      if(d.event) addLog(d.event);
+    }catch(err){}
+  };
+}
+function setDot(cls,text){
+  document.getElementById('wsDot').className = 'dot'+(cls?' '+cls:'');
+  document.getElementById('wsText').textContent = text;
+}
+function drawChart(){
+  const canvas = document.getElementById('chart');
+  const ctx = canvas.getContext('2d');
+  const w = canvas.width, h = canvas.height;
+  ctx.clearRect(0,0,w,h);
+  ctx.strokeStyle = '#2d333b'; ctx.lineWidth = 1;
+  for(let i=0;i<=4;i++){ const y=(h/4)*i; ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(w,y); ctx.stroke(); }
+  if(history.length < 2) return;
+  const maxVal = Math.max(100, ...history);
+  ctx.beginPath();
+  ctx.strokeStyle = '#00c9a7';
+  ctx.lineWidth = 3;
+  history.forEach((v,i)=>{
+    const x = (i/(MAX_POINTS-1)) * w;
+    const y = h - (v/maxVal) * (h-20) - 10;
+    i===0 ? ctx.moveTo(x,y) : ctx.lineTo(x,y);
+  });
+  ctx.stroke();
+}
+function addLog(text){
+  const box = document.getElementById('logBox');
+  if(box.children[0] && box.children[0].textContent === 'Waiting for events…') box.innerHTML='';
+  const line = document.createElement('div'); line.textContent = text;
+  box.prepend(line);
+  while(box.children.length > 30) box.removeChild(box.lastChild);
+}
+connect();
+</script>
+</body>
+</html>
